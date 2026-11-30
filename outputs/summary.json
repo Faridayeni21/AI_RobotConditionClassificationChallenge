@@ -1,0 +1,24 @@
+{
+  "final_model": "M7_LDA_iterative",
+  "cv_scheme": "RepeatedStratifiedKFold(5 folds x 3 repeats), seed 42",
+  "cv_macroF1_mean": 0.8223,
+  "cv_macroF1_std": 0.0139,
+  "baseline_cv_macroF1": 0.8196,
+  "oof_per_class_F1": {
+    "normal": 0.9282,
+    "motor_fault": 0.7995,
+    "wheel_slip": 0.8357,
+    "sensor_fault": 0.7215
+  },
+  "adversarial_auc": 0.503,
+  "id_only_macroF1": 0.2003,
+  "final_fit_seconds": 0.43,
+  "versions": {
+    "python": "3.12.10",
+    "numpy": "2.3.5",
+    "pandas": "2.2.3",
+    "scikit-learn": "1.8.0",
+    "matplotlib": "3.10.8",
+    "seed": 42
+  }
+}
