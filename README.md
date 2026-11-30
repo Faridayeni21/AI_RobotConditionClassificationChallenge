@@ -118,7 +118,7 @@ Buat notebook baru di halaman kompetisi, lalu **File → Import Notebook** dan p
 
 ## 6. Penjelasan alur (sesuai rubrik penilaian)
 
-### 6.1 Problem framing & EDA (10 poin) — bagian 3 di kode
+### 6.1 Problem framing & EDA — bagian 3 di kode
 - **Imbalance:** normal 66.8%, motor_fault 16.2%, wheel_slip 11.8%, sensor_fault 5.2% (rasio 12.9 : 1). Karena itu metriknya macro-F1: setiap kelas bobotnya sama, sehingga kelas kecil seperti `sensor_fault` tetap penting.
 - **Missing value:** terdapat di `motor_temp_c` (1.9%), `vibration_rms` (2.9%), `imu_yaw_std` (1.9%), dan `lidar_quality` (4.5%). Persentasenya sama di semua kelas, jadi missing terjadi secara acak (MCAR) dan bukan petunjuk label.
 - **Ciri tiap kelas** (lihat `03_sensor_boxplots_by_class.png`):
@@ -127,7 +127,7 @@ Buat notebook baru di halaman kompetisi, lalu **File → Import Notebook** dan p
   - sensor_fault: lidar_quality turun, odometri/IMU/encoder naik.
 - **Korelasi:** arus dan suhu motor bergantung linear pada kecepatan dan payload. Ini petunjuk bahwa model linear akan cocok.
 
-### 6.2 Metodologi, preprocessing, validasi (20 poin) — bagian 4–5
+### 6.2 Metodologi, preprocessing, validasi — bagian 4–5
 - `Id` dibuang dari fitur.
 - Kategorikal diubah dengan One-Hot Encoding.
 - Numerik diproses dengan **IterativeImputer** lalu StandardScaler.
@@ -135,7 +135,7 @@ Buat notebook baru di halaman kompetisi, lalu **File → Import Notebook** dan p
 - Semua langkah dibungkus dalam `Pipeline`, sehingga saat CV imputer dan scaler **hanya di-fit pada fold training**. Ini sesuai aturan nomor 3–4 dan mencegah leakage.
 - **Validasi:** `RepeatedStratifiedKFold(5 fold × 3 ulangan, seed 42)`. Stratified menjaga proporsi kelas di setiap fold. Pengulangan membuat estimasi lebih stabil. Semua model memakai fold yang sama, jadi perbandingannya adil.
 
-### 6.3 Eksperimen & perbandingan (20 poin) — bagian 6
+### 6.3 Eksperimen & perbandingan — bagian 6
 Ada 9 konfigurasi (baseline + 8 alternatif). Hasil lengkapnya ada di `outputs/cv_results.csv`.
 
 | Model | Macro-F1 CV |
@@ -157,12 +157,12 @@ Temuan penting:
 4. **class_weight="balanced" justru merusak** (turun 0.056). Model jadi terlalu sering menebak kelas fault, sehingga presisinya anjlok.
 5. **Ensemble tidak membantu**, karena model-model lemah menurunkan rata-rata.
 
-### 6.4 Implementasi reproducible (15 poin)
+### 6.4 Implementasi reproducible
 - Seed tetap (`SEED = 42`), dan versi library tercatat di `outputs/versions.json`.
 - Notebook bisa di-*Run All* dari nol untuk menghasilkan `submission.csv` yang identik. Ini sudah diverifikasi: model yang dilatih ulang secara terpisah menghasilkan prediksi yang sama persis.
 - Ada pengecekan otomatis (assert) untuk format submission: kolom, jumlah baris, urutan Id, dan label yang valid.
 
-### 6.5 Analisis error & komunikasi (15 poin) — bagian 7–9
+### 6.5 Analisis error & komunikasi — bagian 7–9
 - **Kesalahan terbanyak adalah fault yang terlewat** (diprediksi normal). Contohnya, 274 motor_fault diprediksi normal. Nilai sensor baris-baris ini di antara normal dan fault, jadi faultnya "ringan". Ini batas alami data, bukan bug model.
 - Error sedikit lebih tinggi di `skid_steer` (12.8%), `wet_ground` (12.2%), dan baris yang punya missing value (13.6% vs 11.0%).
 - Prediksi yang salah umumnya ragu-ragu: median confidence 0.71, dibanding 0.98 untuk prediksi benar.
@@ -173,47 +173,7 @@ Temuan penting:
 
 ---
 
-## 7. Kenapa model ini robust untuk private leaderboard?
-1. **Dipilih berdasarkan CV (15 evaluasi), bukan public LB.** Simulasi menunjukkan skor public bisa bergeser ±0.03 hanya karena sampelnya berbeda (lihat `07_leaderboard_noise_simulation.png`).
-2. **Model sederhana bervarians rendah.** LDA hanya punya sedikit parameter, sehingga kecil kemungkinannya "menghafal" noise di train.
-3. **Tidak ada tuning yang overfit.** Tidak ada threshold tuning, oversampling, atau trik yang hanya bagus di satu split.
-4. **Distribusi train dan test sama** (AUC adversarial 0.50), jadi performa CV akan terbawa ke test.
-
----
-
-## 8. Persiapan "defense" — pertanyaan yang mungkin muncul
-
-**T: Apa itu LDA?**
-J: LDA menghitung rata-rata fitur untuk setiap kelas dan satu matriks kovarians bersama. Data baru dimasukkan ke kelas yang probabilitasnya paling tinggi menurut distribusi Gaussian tersebut. Hasil akhirnya adalah batas keputusan yang linear.
-
-**T: Kenapa tidak pakai SMOTE atau class_weight untuk imbalance?**
-J: Sudah diuji (M1). Dengan class_weight="balanced" skor turun dari 0.820 ke 0.764, karena model terlalu sering menebak fault. Macro-F1 menghitung precision **dan** recall, jadi yang dibutuhkan adalah keseimbangan keduanya, bukan memaksa recall naik.
-
-**T: Kenapa imputasi tidak dilakukan sebelum split?**
-J: Imputer belajar statistik (nilai median atau model regresi). Kalau di-fit pada seluruh data, informasi dari fold validasi bocor ke training dan skor CV jadi terlalu optimis. Aturan kompetisi nomor 4 juga mewajibkan imputer di-fit hanya di fold training.
-
-**T: Kenapa skor model kompleks (Random Forest, boosting) lebih rendah?**
-J: Pola di data ini hampir linear dan noise-nya tinggi. Model pohon membangun batas keputusan berbentuk tangga, sehingga butuh lebih banyak data untuk meniru batas yang linear. Akibatnya model pohon lebih mudah overfit pada noise.
-
-**T: Seberapa yakin LDA lebih baik dari Logistic Regression?**
-J: Selisihnya kecil (+0.0025) tetapi konsisten: LDA lebih baik di 12 dari 15 fold. Pada pengujian tambahan dengan 30 fold, selisihnya +0.004 dengan standard error 0.0008.
-
-**T: Apakah data test dipakai untuk training?**
-J: Tidak. Data test hanya dipakai untuk (1) prediksi akhir dan (2) diagnostik adversarial validation, yang tidak memakai label dan tidak ikut membentuk model.
-
----
-
-## 9. Saran struktur presentasi 5 menit (6 slide)
-1. **Masalah** (30 detik): 4 kelas, data tidak seimbang, metrik macro-F1.
-2. **EDA** (1 menit): grafik `01_class_distribution`, `03_sensor_boxplots_by_class`, dan temuan missing value acak.
-3. **Metode** (1 menit): pipeline (imputer, scaler, model) dan skema CV 5×3 stratified.
-4. **Eksperimen** (1 menit): grafik `05_model_comparison`; model linear menang, balanced weighting merusak.
-5. **Evaluasi & error** (1 menit): `06_confusion_matrix_final`; kesalahan utama adalah fault ringan yang tertebak normal.
-6. **Robustness & keterbatasan** (30 detik): adversarial AUC 0.50, simulasi noise leaderboard, dan keterbatasan data simulasi.
-
----
-
-## 10. Keterbatasan & deployment nyata (untuk laporan)
+## 7. Keterbatasan & deployment nyata
 - Data **simulasi**, bukan pengukuran robot sungguhan, sehingga hasilnya tidak boleh diklaim sebagai bukti eksperimen nyata.
 - Setiap baris dianggap observasi independen. Di dunia nyata telemetri berupa **time series**, dan fault berkembang seiring waktu. Fitur temporal (tren, perubahan mendadak) kemungkinan jauh lebih informatif.
 - Asumsi "satu kondisi dominan": di dunia nyata fault bisa terjadi bersamaan (multi-label).
@@ -221,15 +181,9 @@ J: Tidak. Data test hanya dipakai untuk (1) prediksi akhir dan (2) diagnostik ad
 
 ---
 
-## 11. Troubleshooting
+## 8. Troubleshooting
 - **`TypeError: ufunc 'isnan' not supported...` di MLP.** Ini bug scikit-learn 1.7.0: MLPClassifier dengan early stopping error kalau labelnya teks. Sudah diperbaiki di kode: model dilatih dengan label angka (`y_enc`), lalu hasil prediksinya diubah kembali ke teks lewat `CLASSES`. Hasilnya sudah diuji identik di scikit-learn 1.7.0 dan 1.9.1.
 - **Bagian 6 terasa lama.** Itu wajar. Random Forest dan HistGradientBoosting memang paling berat. Total waktu sekitar 3–6 menit, tergantung laptop.
 - **`FileNotFoundError` untuk data.** Pastikan `train.csv`, `test.csv`, dan `sample_submission.csv` ada di folder `data/`.
 - **File `final_model.joblib`** berisi dictionary `{"model": ..., "classes": ...}`. Untuk memprediksi: `obj = joblib.load(...)`, lalu `obj["classes"][obj["model"].predict(X)]`.
 
----
-
-## 12. Contoh pernyataan penggunaan AI (wajib di laporan)
-> "Dalam proyek ini saya menggunakan Claude (Anthropic) sebagai asisten untuk menjelaskan konsep, menyusun kerangka kode, dan debugging. Seluruh kode telah saya jalankan, pahami, dan verifikasi sendiri. Keputusan pemilihan model didasarkan pada hasil cross-validation yang saya jalankan."
-
-Sesuaikan isinya dengan cara kamu benar-benar menggunakan AI.
