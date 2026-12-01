@@ -1,0 +1,6 @@
+# Data kompetisi jangan di-push ke GitHub publik (ikuti aturan kompetisi)
+data/
+.venv/
+__pycache__/
+.ipynb_checkpoints/
+outputs/final_model.joblib
