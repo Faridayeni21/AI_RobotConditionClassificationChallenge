@@ -1,22 +1,22 @@
 # %% [markdown]
+# # Farida Yeni Asih
+# # 522333/TK/57648
+# 
 # # Robot Condition Classification — Pipeline Lengkap
-#
+# 
 # **Tujuan:** memprediksi `fault_type` (`normal`, `motor_fault`, `wheel_slip`, `sensor_fault`)
 # dari telemetri robot (data simulasi). Metrik kompetisi: **macro-F1**.
-#
-# **Cara menjalankan di VS Code**
-# - *Mode interaktif (disarankan)*: buka file ini, lalu klik **"Run Cell"** di atas setiap
-#   blok `# %%` (butuh ekstensi *Python* + *Jupyter*). Grafik akan tampil di jendela Interactive.
-# - *Mode script*: di terminal jalankan `python robot_fault_classification.py`.
-#   Semua grafik dan tabel otomatis tersimpan di folder `outputs/`.
-#
+# 
 # **Prinsip utama pipeline ini (sesuai aturan kompetisi):**
-# 1. Semua keputusan model diambil dari **cross-validation (CV) pada data train**, bukan dari leaderboard.
-# 2. Semua preprocessing yang "belajar statistik" (imputasi, scaling) berada **di dalam Pipeline**,
+# 1. Semua keputusan model diambil dari Cross-Validation (CV) pada data train .
+# 2. Semua preprocessing yang "belajar statistik" (imputasi, scaling) berada di dalam Pipeline,
 #    sehingga hanya di-fit pada fold training → tidak ada data leakage.
 # 3. Seed tetap (`SEED = 42`) dan versi paket dicatat → hasil bisa direproduksi.
 
-# %% 1. SETUP: import library, seed, folder
+# %% [markdown]
+# ## 1 Install Library yang Diperlukan
+
+# %%
 import os
 import sys
 import json
@@ -30,7 +30,6 @@ import numpy as np
 import pandas as pd
 import matplotlib
 
-# Kalau dijalankan sebagai script biasa (bukan Jupyter/Interactive), pakai backend non-GUI
 INTERACTIVE = "ipykernel" in sys.modules
 if not INTERACTIVE:
     matplotlib.use("Agg")
@@ -61,7 +60,7 @@ SEED = 42
 np.random.seed(SEED)
 
 N_SPLITS = 5    # 5 fold
-N_REPEATS = 3   # diulang 3x dengan acakan berbeda → estimasi skor lebih stabil
+N_REPEATS = 3   # diulang 3x dengan acakan berbeda untuk estimasi skor lebih stabil
 
 OUT_DIR = Path("outputs")
 FIG_DIR = OUT_DIR / "figures"
@@ -105,8 +104,11 @@ with open(OUT_DIR / "versions.json", "w") as f:
     json.dump(versions, f, indent=2)
 print("Versi paket:", versions)
 
-# %% 2. LOAD DATA
-# Script mencari file secara otomatis di: ./data, folder saat ini, atau /kaggle/input (Kaggle Notebook).
+# %% [markdown]
+# ## 2 Mencari File Data dan Pengecekan Data
+
+# %%
+# Mencari file secara otomatis di: ./data, folder, atau /kaggle/input (Kaggle Notebook).
 def find_file(patterns):
     search_dirs = ["data", ".", "/kaggle/input", "/kaggle/input/*"]
     for d in search_dirs:
@@ -143,10 +145,10 @@ train.head()
 
 # %% [markdown]
 # ## 3. Exploratory Data Analysis (EDA)
-# Yang diperiksa: distribusi kelas (imbalance), missing value, distribusi fitur per kelas,
+# Memeriksa distribusi kelas (imbalance), missing value, distribusi fitur per kelas,
 # korelasi antar fitur, dan apakah pola missing berkaitan dengan label.
 
-# %% 3a. Distribusi kelas (imbalance)
+# %%
 section("3a. Distribusi kelas")
 class_counts = train[TARGET].value_counts().reindex(LABELS)
 class_pct = (class_counts / len(train) * 100).round(1)
@@ -162,7 +164,7 @@ ax.set_title("Distribusi kelas di train (imbalanced)")
 ax.set_ylim(0, class_counts.max() * 1.2)
 save_fig("01_class_distribution")
 
-# %% 3b. Missing values
+# %%
 section("3b. Missing values")
 miss = pd.DataFrame({
     "train_%": (train[NUM_COLS + CAT_COLS].isna().mean() * 100).round(2),
@@ -187,7 +189,7 @@ ax.set_title("Persentase missing per kolom, dipisah per kelas")
 ax.legend(fontsize=8)
 save_fig("02_missing_by_class")
 
-# %% 3c. Statistik deskriptif dan perbedaan fitur antar kelas
+# %%
 section("3c. Median fitur per kelas")
 median_by_class = train.groupby(TARGET)[NUM_COLS].median().reindex(LABELS).T.round(3)
 print(median_by_class)
@@ -206,13 +208,13 @@ for ax, col in zip(axes.ravel(), SENSOR_COLS):
 fig.suptitle("Distribusi sensor per kelas (boxplot, tanpa outlier)")
 save_fig("03_sensor_boxplots_by_class")
 
-# %% 3d. Fitur kategorikal vs kelas
+# %%
 section("3d. Fitur kategorikal vs kelas (proporsi per baris)")
 for c in CAT_COLS:
     print(f"\n{c}:")
     print((pd.crosstab(train[c], train[TARGET], normalize="index") * 100).round(1)[LABELS])
 
-# %% 3e. Korelasi antar fitur numerik
+# %%
 corr = train[NUM_COLS].corr()
 fig, ax = plt.subplots(figsize=(8, 6.5))
 im = ax.imshow(corr.values, cmap="coolwarm", vmin=-1, vmax=1)
@@ -231,16 +233,16 @@ print("Catatan: arus/suhu/getaran motor berkorelasi dengan kecepatan dan payload
 
 # %% [markdown]
 # ## 4. Preprocessing
-# - **Id dibuang** dari fitur (hanya identitas acak, bukan variabel fisik; aturan melarang memanfaatkan Id).
-# - **Kategorikal** (`terrain`, `robot_type`) → One-Hot Encoding.
-# - **Numerik** → imputasi missing value → standardisasi (mean 0, std 1).
+# - Id dibuang dari fitur (hanya identitas acak, bukan variabel fisik; aturan melarang memanfaatkan Id).
+# - Kategorikal (`terrain`, `robot_type`) → One-Hot Encoding.
+# - Numerik → imputasi missing value → standardisasi (mean 0, std 1).
 # - Dua pilihan imputasi yang dibandingkan:
 #   - `median`: isi nilai kosong dengan median kolom (sederhana).
 #   - `iterative`: tebak nilai kosong dari kolom lain lewat regresi berulang
 #     (misal `motor_temp_c` diprediksi dari suhu lingkungan, payload, arus). Lebih akurat karena fiturnya saling berkorelasi.
-# - Semua langkah dibungkus dalam `Pipeline`, jadi saat CV hanya di-fit pada fold training.
+# - Semua langkah ada di dalam `Pipeline`, jadi saat CV hanya di-fit pada fold training.
 
-# %% 4. Definisi preprocessing
+# %%
 X = train[NUM_COLS + CAT_COLS].copy()
 y = train[TARGET].values                     # label teks (untuk laporan & metrik)
 X_test = test[NUM_COLS + CAT_COLS].copy()
@@ -268,16 +270,15 @@ def make_preprocessor(imputer="median"):
 def make_pipe(model, imputer="median"):
     return Pipeline([("prep", make_preprocessor(imputer)), ("model", model)])
 
-
 # %% [markdown]
 # ## 5. Skema validasi
-# **Repeated Stratified K-Fold (5 fold × 3 ulangan = 15 evaluasi).**
+# Repeated Stratified K-Fold (5 fold × 3 ulangan = 15 evaluasi).
 # - *Stratified*: proporsi kelas di setiap fold sama dengan data asli (penting karena `sensor_fault` hanya ~5%).
 # - *Repeated*: pembagian fold diacak ulang 3 kali → rata-rata skor lebih stabil, std menunjukkan seberapa "berisik" skor.
-# - Semua model dievaluasi dengan **fold yang persis sama** → perbandingan adil (paired comparison).
-# - Dari CV juga disimpan **prediksi out-of-fold (OOF)**: setiap baris train diprediksi oleh model yang tidak pernah melihat baris itu.
+# - Semua model dievaluasi dengan fold yang persis sama → perbandingan adil (paired comparison).
+# - Dari CV juga disimpan prediksi out-of-fold (OOF): setiap baris train diprediksi oleh model yang tidak pernah melihat baris itu.
 
-# %% 5. Fungsi evaluasi CV
+# %%
 cv = RepeatedStratifiedKFold(n_splits=N_SPLITS, n_repeats=N_REPEATS, random_state=SEED)
 SPLITS = list(cv.split(X, y))
 
@@ -305,7 +306,6 @@ def cv_evaluate(pipe, name):
     return {"name": name, "scores": fold_scores, "oof": oof,
             "fit_s": float(np.mean(fit_times)), "pred_s": float(np.mean(pred_times))}
 
-
 # %% [markdown]
 # ## 6. Eksperimen: baseline vs model alternatif
 # | Kode | Model | Alasan dicoba |
@@ -320,7 +320,7 @@ def cv_evaluate(pipe, name):
 # | M7 | **LDA + imputasi iterative** | LDA + imputasi yang memanfaatkan korelasi antar fitur |
 # | M8 | Ensemble (LDA + LogReg + HGB) | Cek apakah gabungan model membantu |
 
-# %% 6. Jalankan semua eksperimen (±3-4 menit)
+# %%
 section("6. Perbandingan model (Repeated Stratified 5-Fold x3)")
 experiments = {
     "M0_LogReg_median (baseline)": make_pipe(LogisticRegression(max_iter=5000, random_state=SEED), "median"),
@@ -353,7 +353,7 @@ results = {}
 for name, pipe in experiments.items():
     results[name] = cv_evaluate(pipe, name)
 
-# %% 6b. Tabel hasil + uji berpasangan terhadap baseline
+# %%
 BASELINE = "M0_LogReg_median (baseline)"
 base_scores = results[BASELINE]["scores"]
 rows = []
@@ -386,13 +386,26 @@ ax.set_xlabel("Macro-F1 (rata-rata 15 fold, error bar = std)")
 ax.set_title("Perbandingan model (CV pada train)")
 save_fig("05_model_comparison")
 
-# %% [markdown]
-# ### Aturan pemilihan model
-# Pilih model dengan **rata-rata macro-F1 CV tertinggi**. Bandingkan juga selisihnya terhadap baseline
-# (`diff_vs_baseline` ± `diff_se`) dan berapa fold yang lebih baik.
-# Skor public leaderboard **tidak** dipakai untuk memilih model.
+# %%
+m7 = results["M7_LDA_iterative"]["scores"]
+m0 = results["M0_LogReg_median (baseline)"]["scores"]
+tabel = pd.DataFrame({
+    "ulangan": [k // N_SPLITS + 1 for k in range(len(SPLITS))],
+    "fold":    [k % N_SPLITS + 1 for k in range(len(SPLITS))],
+    "LDA (M7)":    m7.round(4),
+    "LogReg (M0)": m0.round(4),
+    "selisih":     (m7 - m0).round(4),
+})
+print(tabel.to_string(index=False))
+print("LDA lebih baik di", (m7 > m0).sum(), "dari", len(m7), "fold")
 
-# %% 6c. Pilih model final
+# %% [markdown]
+# ### Kriteria Pemilihan Model
+# Pilih model dengan rata-rata macro-F1 CV tertinggi. Bandingkan juga selisihnya terhadap baseline
+# (`diff_vs_baseline` ± `diff_se`) dan berapa fold yang lebih baik.
+# Skor public leaderboard tidak dijadikan standar utama dalam memilih model.
+
+# %%
 best_name = res_df.loc[0, "model"]
 FINAL_NAME = best_name
 final_pipe = experiments[FINAL_NAME]
@@ -402,11 +415,11 @@ print(f"  selisih vs baseline = {res_df.loc[0, 'diff_vs_baseline']:+.4f} (SE {re
       f"lebih baik di {res_df.loc[0, 'folds_better_than_baseline']} fold")
 
 # %% [markdown]
-# ## 7. Evaluasi detail model final (prediksi out-of-fold)
+# ## 7. Evaluasi Detail Model Final (Prediksi Out-Of-Fold)
 # Confusion matrix + precision/recall/F1 per kelas dari prediksi OOF
-# (probabilitas 3 ulangan CV dirata-rata, lalu diambil kelas dengan probabilitas tertinggi).
+# (probabilitas 3 ulangan CV dirata-rata, kemudian diambil kelas dengan probabilitas tertinggi).
 
-# %% 7a. Classification report & confusion matrix
+# %%
 section(f"7. Evaluasi detail: {FINAL_NAME}")
 final_oof_proba = results[FINAL_NAME]["oof"].mean(0)
 final_oof_pred = CLASSES[final_oof_proba.argmax(1)]
@@ -436,9 +449,25 @@ for ax, mat, title, fmt in [(axes[0], cm, "Jumlah", "d"), (axes[1], cm_norm, "Di
 save_fig("06_confusion_matrix_final")
 print(pd.DataFrame(cm, index=[f"asli_{c}" for c in LABELS], columns=[f"pred_{c}" for c in LABELS]))
 
-# %% 7b. Seberapa berisik leaderboard? (simulasi dari OOF)
+# %%
+# Confusion matrix gabungan
+cm = confusion_matrix(y, final_oof_pred, labels=LABELS)
+pct = cm / cm.sum(axis=1, keepdims=True) * 100
+fig, ax = plt.subplots(figsize=(7, 6))
+ax.imshow(pct, cmap="Blues", vmin=0, vmax=100)
+for i in range(4):
+    for j in range(4):
+        ax.text(j, i, f"{cm[i, j]}\n({pct[i, j]:.1f}%)", ha="center", va="center",
+                fontsize=14, color="white" if pct[i, j] > 50 else "black")
+ax.set_xticks(range(4)); ax.set_xticklabels(LABELS, rotation=20, fontsize=12)
+ax.set_yticks(range(4)); ax.set_yticklabels(LABELS, fontsize=12)
+ax.set_xlabel("Prediksi", fontsize=13); ax.set_ylabel("Label asli", fontsize=13)
+ax.set_title("Confusion matrix OOF: jumlah dan % per baris", fontsize=14)
+save_fig("06b_confusion_matrix_slide")
+
+# %%
 # Public LB = 30% test (~1224 baris), private = 70% (~2857 baris).
-# Kita ambil sampel acak sebesar itu dari prediksi OOF berkali-kali untuk melihat variasi skornya.
+# Diambil sampel acak sebesar itu dari prediksi OOF berkali-kali untuk melihat variasi skornya.
 rng = np.random.default_rng(SEED)
 n_pub = int(round(0.3 * len(test)))
 n_priv = len(test) - n_pub
@@ -462,11 +491,11 @@ ax.legend()
 save_fig("07_leaderboard_noise_simulation")
 
 # %% [markdown]
-# ## 8. Analisis error
-# Pertanyaan: kelas mana yang paling sering tertukar, apakah error lebih banyak di terrain/robot tertentu,
+# ## 8. Analisis Error
+# Kelas mana yang paling sering tertukar, apakah error lebih banyak di terrain/robot tertentu,
 # apakah baris dengan missing value lebih sering salah, dan seperti apa baris yang salah diprediksi.
 
-# %% 8a. Error rate per subgrup
+# %%
 section("8. Analisis error")
 err = pd.DataFrame({"true": y, "pred": final_oof_pred,
                     "conf": final_oof_proba.max(1),
@@ -481,7 +510,7 @@ for g in ["terrain", "robot_type", "has_missing"]:
     print(f"\nError rate per {g}:")
     print(t.round(3))
 
-# %% 8b. Confidence prediksi benar vs salah
+# %%
 fig, ax = plt.subplots(figsize=(7, 3.5))
 ax.hist(err.loc[~err["wrong"], "conf"], bins=30, alpha=0.6, density=True, label="benar")
 ax.hist(err.loc[err["wrong"], "conf"], bins=30, alpha=0.6, density=True, label="salah")
@@ -492,7 +521,7 @@ save_fig("08_confidence_correct_vs_wrong")
 print(f"Median confidence prediksi benar: {err.loc[~err['wrong'], 'conf'].median():.3f}")
 print(f"Median confidence prediksi salah: {err.loc[err['wrong'], 'conf'].median():.3f}")
 
-# %% 8c. Kenapa fault tertebak 'normal'? Bandingkan nilai sensor
+# %%
 # Contoh: motor_fault yang benar terdeteksi vs yang terlewat (diprediksi normal)
 for fault in ["motor_fault", "wheel_slip", "sensor_fault"]:
     m_ok = (err["true"] == fault) & (err["pred"] == fault)
@@ -508,12 +537,12 @@ print("\n→ Fault yang terlewat punya nilai sensor yang sangat mirip kondisi no
       " Ini batas alami data (noise simulasi), bukan sekadar kelemahan model.")
 
 # %% [markdown]
-# ## 9. Uji robustness & leakage
-# 1. **Tuning threshold/bobot kelas**: apakah menggeser keputusan demi macro-F1 benar-benar membantu, atau hanya overfit?
-# 2. **Adversarial validation**: apakah distribusi train dan test berbeda? (kalau mirip, skor CV bisa dipercaya untuk private LB)
-# 3. **Cek leakage Id**: memastikan Id tidak membawa informasi label.
+# ## 9. Uji robustness dan Leakage
+# 1. Tuning threshold/bobot kelas: apakah menggeser keputusan demi macro-F1 benar-benar membantu, atau hanya overfit?
+# 2. Adversarial validation: apakah distribusi train dan test berbeda? (kalau mirip, skor CV bisa dipercaya untuk private LB)
+# 3. Cek leakage Id: memastikan Id tidak membawa informasi label.
 
-# %% 9a. Tuning bobot kelas: tuning di ulangan-1, uji di ulangan-2 & 3
+# %%
 section("9a. Apakah tuning bobot/threshold kelas membantu?")
 
 
@@ -542,7 +571,7 @@ for r in range(1, N_REPEATS):
 print("→ Kalau kenaikan hanya muncul di data yang dipakai tuning, itu overfitting."
       " Keputusan: pakai argmax probabilitas apa adanya (lebih robust untuk private LB).")
 
-# %% 9b. Adversarial validation (train vs test)
+# %%
 section("9b. Adversarial validation")
 # Label buatan: 0 = baris train, 1 = baris test. Kalau model tidak bisa membedakan (AUC ≈ 0.5),
 # berarti distribusi fitur train dan test sama. Label fault_type TIDAK dipakai di sini.
@@ -556,7 +585,7 @@ print(f"AUC adversarial = {adv_auc:.3f}")
 print("→ AUC ≈ 0.5 artinya train dan test berasal dari distribusi yang sama,"
       " sehingga skor CV adalah estimasi yang wajar untuk private leaderboard.")
 
-# %% 9c. Cek leakage dari kolom Id
+# %%
 section("9c. Cek leakage Id")
 id_only = cross_val_predict(HistGradientBoostingClassifier(random_state=SEED),
                             train[[ID_COL]], y_enc, cv=StratifiedKFold(5, shuffle=True, random_state=SEED))
@@ -566,11 +595,11 @@ print("→ Mendekati skor menebak acak/kelas mayoritas: Id tidak membawa informa
       " Id tetap dibuang dari fitur sesuai aturan kompetisi.")
 
 # %% [markdown]
-# ## 10. Latih model final di seluruh train & buat submission
-# Model final di-fit ulang pada **100% data train** (preprocessing ikut di-fit di sini),
-# lalu memprediksi `test.csv`. Urutan Id mengikuti `sample_submission.csv`.
+# ## 10. Melatih Model Final di Seluruh Data Train & Membuat Hasil untuk Submission
+# Model final di-fit ulang pada 100% data train (preprocessing ikut di-fit di sini),
+# kemudian memprediksi `test.csv`. Urutan Id mengikuti `sample_submission.csv`.
 
-# %% 10. Fit final + submission.csv
+# %%
 section("10. Training final & submission")
 t0 = time.perf_counter()
 final_model = clone(final_pipe).fit(X, y_enc)
@@ -603,7 +632,7 @@ print(pd.DataFrame({
 }))
 submission.head()
 
-# %% 11. Ringkasan untuk laporan
+# %%
 summary = {
     "final_model": FINAL_NAME,
     "cv_scheme": f"RepeatedStratifiedKFold({N_SPLITS} folds x {N_REPEATS} repeats), seed {SEED}",
@@ -616,7 +645,12 @@ summary = {
     "final_fit_seconds": round(fit_time, 2),
     "versions": versions,
 }
+
+
+# %%
 with open(OUT_DIR / "summary.json", "w") as f:
     json.dump(summary, f, indent=2)
 print(json.dumps(summary, indent=2))
 print("\nSelesai. File penting: submission.csv, outputs/cv_results.csv, outputs/figures/*.png")
+
+
